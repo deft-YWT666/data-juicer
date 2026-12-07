@@ -469,8 +469,7 @@
 <span class="c1"># https://github.com/bigscience-workshop/data-preparation</span>
 <span class="c1"># --------------------------------------------------------</span>
 
-<span class="kn">from</span><span class="w"> </span><span class="nn">collections</span><span class="w"> </span><span class="kn">import</span> <span class="n">defaultdict</span><span class="p">,</span> <span class="n">deque</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Set</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">Optional</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">regex</span>
@@ -647,50 +646,57 @@
         <span class="p">)</span>
         <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Querying done, found </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">matches</span><span class="p">)</span><span class="si">}</span><span class="s2"> matches."</span><span class="p">)</span>
 
-        <span class="c1"># compute hash diff distribution. Use dict adjacency (not sets): a</span>
-        <span class="c1"># dict with only atomic keys/values is not tracked by the cyclic GC,</span>
-        <span class="c1"># whereas a per-node set is, which shows up as GC overhead on large</span>
-        <span class="c1"># match graphs.</span>
-        <span class="n">graph</span> <span class="o">=</span> <span class="n">defaultdict</span><span class="p">(</span><span class="nb">dict</span><span class="p">)</span>
-        <span class="k">for</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="ow">in</span> <span class="n">matches</span><span class="p">:</span>
-            <span class="n">graph</span><span class="p">[</span><span class="n">x</span><span class="p">][</span><span class="n">y</span><span class="p">]</span> <span class="o">=</span> <span class="n">graph</span><span class="p">[</span><span class="n">y</span><span class="p">][</span><span class="n">x</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="c1"># Merge matches directly instead of storing both directions of every</span>
+        <span class="c1"># edge in an adjacency graph. Dense duplicate clusters need O(V) extra</span>
+        <span class="c1"># clustering state rather than O(V + E), excluding find_all's output.</span>
+        <span class="n">parent</span> <span class="o">=</span> <span class="p">{}</span>
+        <span class="n">sizes</span> <span class="o">=</span> <span class="p">{}</span>
 
-        <span class="c1"># clustering with the integer hash values directly</span>
+        <span class="k">def</span><span class="w"> </span><span class="nf">find_root</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
+            <span class="k">while</span> <span class="n">parent</span><span class="p">[</span><span class="n">value</span><span class="p">]</span> <span class="o">!=</span> <span class="n">value</span><span class="p">:</span>
+                <span class="n">parent</span><span class="p">[</span><span class="n">value</span><span class="p">]</span> <span class="o">=</span> <span class="n">parent</span><span class="p">[</span><span class="n">parent</span><span class="p">[</span><span class="n">value</span><span class="p">]]</span>
+                <span class="n">value</span> <span class="o">=</span> <span class="n">parent</span><span class="p">[</span><span class="n">value</span><span class="p">]</span>
+            <span class="k">return</span> <span class="n">value</span>
+
+        <span class="k">for</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="ow">in</span> <span class="n">matches</span><span class="p">:</span>
+            <span class="n">px</span> <span class="o">=</span> <span class="n">parent</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">x</span><span class="p">)</span>
+            <span class="n">py</span> <span class="o">=</span> <span class="n">parent</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">y</span><span class="p">)</span>
+            <span class="c1"># Most edges in a dense cluster join already merged nodes.</span>
+            <span class="k">if</span> <span class="n">px</span> <span class="o">==</span> <span class="n">py</span><span class="p">:</span>
+                <span class="k">continue</span>
+            <span class="k">if</span> <span class="n">parent</span><span class="p">[</span><span class="n">px</span><span class="p">]</span> <span class="o">!=</span> <span class="n">px</span><span class="p">:</span>
+                <span class="n">px</span> <span class="o">=</span> <span class="n">find_root</span><span class="p">(</span><span class="n">px</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">parent</span><span class="p">[</span><span class="n">py</span><span class="p">]</span> <span class="o">!=</span> <span class="n">py</span><span class="p">:</span>
+                <span class="n">py</span> <span class="o">=</span> <span class="n">find_root</span><span class="p">(</span><span class="n">py</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">px</span> <span class="o">==</span> <span class="n">py</span><span class="p">:</span>
+                <span class="k">continue</span>
+            <span class="n">sx</span><span class="p">,</span> <span class="n">sy</span> <span class="o">=</span> <span class="n">sizes</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">px</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="n">sizes</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">py</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">sx</span> <span class="o">&lt;</span> <span class="n">sy</span><span class="p">:</span>
+                <span class="n">px</span><span class="p">,</span> <span class="n">py</span> <span class="o">=</span> <span class="n">py</span><span class="p">,</span> <span class="n">px</span>
+            <span class="n">parent</span><span class="p">[</span><span class="n">py</span><span class="p">]</span> <span class="o">=</span> <span class="n">px</span>
+            <span class="n">sizes</span><span class="p">[</span><span class="n">px</span><span class="p">]</span> <span class="o">=</span> <span class="n">sx</span> <span class="o">+</span> <span class="n">sy</span>
+        <span class="k">del</span> <span class="n">matches</span><span class="p">,</span> <span class="n">sizes</span>
+
+        <span class="c1"># Keep the previous set-pop traversal order for cluster numbering and</span>
+        <span class="c1"># show_num sampling; union roots must not determine which traces win.</span>
         <span class="n">unique_hashes</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">simhashes</span><span class="o">.</span><span class="n">tolist</span><span class="p">())</span>
         <span class="n">hash2cluster</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
-        <span class="n">visited</span><span class="p">:</span> <span class="n">Set</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="nb">set</span><span class="p">()</span>
-        <span class="n">cluster_id</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">0</span>
-
-        <span class="c1"># clustering</span>
-        <span class="n">dup_pairs</span> <span class="o">=</span> <span class="p">{}</span>  <span class="c1"># store duplicate pairs when show_num &gt; 0</span>
+        <span class="n">root2cluster</span> <span class="o">=</span> <span class="p">{}</span>
+        <span class="n">dup_pairs</span> <span class="o">=</span> <span class="p">{}</span>
         <span class="k">while</span> <span class="n">unique_hashes</span><span class="p">:</span>
             <span class="n">hash_val</span> <span class="o">=</span> <span class="n">unique_hashes</span><span class="o">.</span><span class="n">pop</span><span class="p">()</span>
-            <span class="k">if</span> <span class="n">hash_val</span> <span class="ow">in</span> <span class="n">visited</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">hash_val</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">parent</span><span class="p">:</span>
                 <span class="k">continue</span>
-
-            <span class="c1"># if this hash value is not in the matches list, it's regarded as a</span>
-            <span class="c1"># single cluster</span>
-            <span class="k">if</span> <span class="n">hash_val</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">graph</span><span class="p">:</span>
-                <span class="k">continue</span>
-
-            <span class="c1"># Otherwise, BFS to find the cluster</span>
-            <span class="n">q</span> <span class="o">=</span> <span class="n">deque</span><span class="p">([</span><span class="n">hash_val</span><span class="p">])</span>
-            <span class="n">visited</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">hash_val</span><span class="p">)</span>
-            <span class="n">hash2cluster</span><span class="p">[</span><span class="n">hash_val</span><span class="p">]</span> <span class="o">=</span> <span class="n">cluster_id</span>
-            <span class="k">if</span> <span class="n">show_num</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">dup_pairs</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">show_num</span><span class="p">:</span>
-                <span class="n">dup_pairs</span><span class="p">[</span><span class="n">cluster_id</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
-
-            <span class="k">while</span> <span class="n">q</span><span class="p">:</span>
-                <span class="n">curr</span> <span class="o">=</span> <span class="n">q</span><span class="o">.</span><span class="n">popleft</span><span class="p">()</span>
-                <span class="k">for</span> <span class="n">neighbor</span> <span class="ow">in</span> <span class="n">graph</span><span class="p">[</span><span class="n">curr</span><span class="p">]:</span>
-                    <span class="k">if</span> <span class="n">neighbor</span> <span class="ow">in</span> <span class="n">visited</span><span class="p">:</span>
-                        <span class="k">continue</span>
-                    <span class="n">visited</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">neighbor</span><span class="p">)</span>
-                    <span class="n">q</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">neighbor</span><span class="p">)</span>
-                    <span class="n">hash2cluster</span><span class="p">[</span><span class="n">neighbor</span><span class="p">]</span> <span class="o">=</span> <span class="n">cluster_id</span>
-
-            <span class="n">cluster_id</span> <span class="o">+=</span> <span class="mi">1</span>
-        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Found </span><span class="si">{</span><span class="n">cluster_id</span><span class="si">}</span><span class="s2"> clusters and </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">graph</span><span class="p">)</span><span class="si">}</span><span class="s2"> hashes."</span><span class="p">)</span>
+            <span class="n">root</span> <span class="o">=</span> <span class="n">parent</span><span class="p">[</span><span class="n">hash_val</span><span class="p">]</span>
+            <span class="k">if</span> <span class="n">parent</span><span class="p">[</span><span class="n">root</span><span class="p">]</span> <span class="o">!=</span> <span class="n">root</span><span class="p">:</span>
+                <span class="n">root</span> <span class="o">=</span> <span class="n">find_root</span><span class="p">(</span><span class="n">root</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">root</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">root2cluster</span><span class="p">:</span>
+                <span class="n">cluster_id</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">root2cluster</span><span class="p">)</span>
+                <span class="n">root2cluster</span><span class="p">[</span><span class="n">root</span><span class="p">]</span> <span class="o">=</span> <span class="n">cluster_id</span>
+                <span class="k">if</span> <span class="n">show_num</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">dup_pairs</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">show_num</span><span class="p">:</span>
+                    <span class="n">dup_pairs</span><span class="p">[</span><span class="n">cluster_id</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+            <span class="n">hash2cluster</span><span class="p">[</span><span class="n">hash_val</span><span class="p">]</span> <span class="o">=</span> <span class="n">root2cluster</span><span class="p">[</span><span class="n">root</span><span class="p">]</span>
+        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Found </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">root2cluster</span><span class="p">)</span><span class="si">}</span><span class="s2"> clusters and </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">parent</span><span class="p">)</span><span class="si">}</span><span class="s2"> hashes."</span><span class="p">)</span>
 
         <span class="c1"># filter duplicated samples</span>
         <span class="c1"># NOTICE: For now, we only keep the first sample in a cluster. Maybe</span>
